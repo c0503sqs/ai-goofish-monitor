@@ -11,8 +11,7 @@ from datetime import datetime
 from statistics import median
 from typing import Any, Iterable, Optional
 
-from src.infrastructure.persistence.sqlite_bootstrap import bootstrap_sqlite_storage
-from src.infrastructure.persistence.sqlite_connection import sqlite_connection
+from src.infrastructure.persistence.pg_connection import bootstrap_pg_storage, pg_connection
 
 PRICE_HISTORY_DIR = "price_history"
 DEFAULT_HISTORY_WINDOW_DAYS = 30
@@ -122,17 +121,18 @@ def record_market_snapshots(
     if not records:
         return []
 
-    bootstrap_sqlite_storage()
+    bootstrap_pg_storage()
     keyword_slug = normalize_keyword_slug(keyword)
-    with sqlite_connection() as conn:
+    with pg_connection() as conn:
         for record in records:
             conn.execute(
                 """
-                INSERT OR IGNORE INTO price_snapshots (
+                INSERT INTO price_snapshots (
                     keyword_slug, keyword, task_name, snapshot_time, snapshot_day,
                     run_id, item_id, title, price, price_display, tags_json, region,
                     seller, publish_time, link
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                ON CONFLICT (keyword_slug, run_id, item_id) DO NOTHING
                 """,
                 (
                     keyword_slug,
@@ -157,13 +157,13 @@ def record_market_snapshots(
 
 
 def load_price_snapshots(keyword: str) -> list[dict]:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
+    bootstrap_pg_storage()
+    with pg_connection() as conn:
         rows = conn.execute(
             """
             SELECT *
             FROM price_snapshots
-            WHERE keyword_slug = ?
+            WHERE keyword_slug = %s
             ORDER BY snapshot_time ASC, id ASC
             """,
             (normalize_keyword_slug(keyword),),
@@ -192,10 +192,10 @@ def load_price_snapshots(keyword: str) -> list[dict]:
 
 
 def delete_price_snapshots(keyword: str) -> int:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
+    bootstrap_pg_storage()
+    with pg_connection() as conn:
         cursor = conn.execute(
-            "DELETE FROM price_snapshots WHERE keyword_slug = ?",
+            "DELETE FROM price_snapshots WHERE keyword_slug = %s",
             (normalize_keyword_slug(keyword),),
         )
         conn.commit()

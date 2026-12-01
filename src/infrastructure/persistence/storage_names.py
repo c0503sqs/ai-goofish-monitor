@@ -1,10 +1,9 @@
 """
-SQLite 持久化相关的统一命名规则。
+持久化相关的统一命名规则。
 """
 from __future__ import annotations
 
 
-DEFAULT_DATABASE_PATH = "data/app.sqlite3"
 RESULT_FILE_SUFFIX = "_full_data.jsonl"
 
 

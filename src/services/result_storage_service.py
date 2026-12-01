@@ -8,8 +8,7 @@ import hashlib
 import json
 from datetime import datetime
 
-from src.infrastructure.persistence.sqlite_bootstrap import bootstrap_sqlite_storage
-from src.infrastructure.persistence.sqlite_connection import sqlite_connection
+from src.infrastructure.persistence.pg_connection import bootstrap_pg_storage, pg_connection
 from src.infrastructure.persistence.storage_names import build_result_filename
 from src.services.price_history_service import parse_price_value
 from src.services.result_blacklist_service import (
@@ -53,15 +52,15 @@ def _build_query_conditions(
     ai_recommended_only: bool,
     keyword_recommended_only: bool,
 ) -> tuple[str, list]:
-    conditions = ["result_filename = ?"]
+    conditions = ["result_filename = %s"]
     params: list = [filename]
     if ai_recommended_only:
-        conditions.append("is_recommended = 1")
-        conditions.append("analysis_source = ?")
+        conditions.append("is_recommended = TRUE")
+        conditions.append("analysis_source = %s")
         params.append("ai")
     if keyword_recommended_only:
-        conditions.append("is_recommended = 1")
-        conditions.append("analysis_source = ?")
+        conditions.append("is_recommended = TRUE")
+        conditions.append("analysis_source = %s")
         params.append("keyword")
     return " AND ".join(conditions), params
 
@@ -77,7 +76,7 @@ def _load_blacklist_keywords_from_conn(conn, filename: str) -> list[str]:
         """
         SELECT blacklist_keywords_json
         FROM result_blacklist_rules
-        WHERE result_filename = ?
+        WHERE result_filename = %s
         """,
         (filename,),
     ).fetchone()
@@ -152,7 +151,7 @@ async def save_result_record(record: dict, keyword: str) -> bool:
 
 
 def _save_result_record_sync(record: dict, keyword: str) -> bool:
-    bootstrap_sqlite_storage()
+    bootstrap_pg_storage()
     item = record.get("商品信息", {}) or {}
     analysis = record.get("ai_analysis", {}) or {}
     link = str(item.get("商品链接") or "")
@@ -163,14 +162,15 @@ def _save_result_record_sync(record: dict, keyword: str) -> bool:
     except (TypeError, ValueError):
         keyword_hit_count = 0
 
-    with sqlite_connection() as conn:
+    with pg_connection() as conn:
         conn.execute(
             """
-            INSERT OR IGNORE INTO result_items (
+            INSERT INTO result_items (
                 result_filename, keyword, task_name, crawl_time, publish_time, price,
                 price_display, item_id, title, link, link_unique_key, seller_nickname,
                 is_recommended, analysis_source, keyword_hit_count, raw_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (result_filename, link_unique_key) DO NOTHING
             """,
             (
                 build_result_filename(keyword),
@@ -185,7 +185,7 @@ def _save_result_record_sync(record: dict, keyword: str) -> bool:
                 link,
                 link_unique_key,
                 (record.get("卖家信息", {}) or {}).get("卖家昵称") or item.get("卖家昵称"),
-                1 if analysis.get("is_recommended") else 0,
+                True if analysis.get("is_recommended") else False,
                 analysis.get("analysis_source"),
                 keyword_hit_count,
                 json.dumps(record, ensure_ascii=False),
@@ -196,11 +196,11 @@ def _save_result_record_sync(record: dict, keyword: str) -> bool:
 
 
 def load_processed_link_keys(keyword: str) -> set[str]:
-    bootstrap_sqlite_storage()
+    bootstrap_pg_storage()
     filename = build_result_filename(keyword)
-    with sqlite_connection() as conn:
+    with pg_connection() as conn:
         rows = conn.execute(
-            "SELECT link_unique_key FROM result_items WHERE result_filename = ?",
+            "SELECT link_unique_key FROM result_items WHERE result_filename = %s",
             (filename,),
         ).fetchall()
     return {str(row["link_unique_key"]) for row in rows if row["link_unique_key"]}
@@ -211,8 +211,8 @@ async def list_result_filenames() -> list[str]:
 
 
 def _list_result_filenames_sync() -> list[str]:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
+    bootstrap_pg_storage()
+    with pg_connection() as conn:
         rows = conn.execute(
             """
             SELECT result_filename, MAX(crawl_time) AS latest_crawl_time
@@ -229,10 +229,10 @@ async def result_file_exists(filename: str) -> bool:
 
 
 def _result_file_exists_sync(filename: str) -> bool:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
+    bootstrap_pg_storage()
+    with pg_connection() as conn:
         row = conn.execute(
-            "SELECT 1 FROM result_items WHERE result_filename = ? LIMIT 1",
+            "SELECT 1 FROM result_items WHERE result_filename = %s LIMIT 1",
             (filename,),
         ).fetchone()
     return row is not None
@@ -243,10 +243,10 @@ async def delete_result_file_records(filename: str) -> int:
 
 
 def _delete_result_file_records_sync(filename: str) -> int:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
+    bootstrap_pg_storage()
+    with pg_connection() as conn:
         cursor = conn.execute(
-            "DELETE FROM result_items WHERE result_filename = ?",
+            "DELETE FROM result_items WHERE result_filename = %s",
             (filename,),
         )
         conn.commit()
@@ -287,9 +287,9 @@ def _query_result_records_sync(
     limit: int,
     include_hidden: bool,
 ) -> tuple[int, list[dict]]:
-    bootstrap_sqlite_storage()
+    bootstrap_pg_storage()
     offset = max(page - 1, 0) * limit
-    with sqlite_connection() as conn:
+    with pg_connection() as conn:
         records = _load_filtered_records_from_conn(
             conn,
             filename=filename,
@@ -331,8 +331,8 @@ def _load_all_result_records_sync(
     sort_order: str,
     include_hidden: bool,
 ) -> list[dict]:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
+    bootstrap_pg_storage()
+    with pg_connection() as conn:
         return _load_filtered_records_from_conn(
             conn,
             filename=filename,
@@ -349,10 +349,10 @@ async def build_result_ndjson(filename: str) -> str:
 
 
 def _build_result_ndjson_sync(filename: str) -> str:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
+    bootstrap_pg_storage()
+    with pg_connection() as conn:
         rows = conn.execute(
-            "SELECT raw_json FROM result_items WHERE result_filename = ? ORDER BY id ASC",
+            "SELECT raw_json FROM result_items WHERE result_filename = %s ORDER BY id ASC",
             (filename,),
         ).fetchall()
     return "\n".join(str(row["raw_json"]) for row in rows)
@@ -363,8 +363,8 @@ async def load_result_summary(filename: str) -> dict | None:
 
 
 def _load_result_summary_sync(filename: str) -> dict | None:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
+    bootstrap_pg_storage()
+    with pg_connection() as conn:
         visible_records = _load_filtered_records_from_conn(
             conn,
             filename=filename,
@@ -410,10 +410,10 @@ async def update_item_status(filename: str, item_id: str, status: str) -> bool:
 
 
 def _update_item_status_sync(filename: str, item_id: str, status: str) -> bool:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
+    bootstrap_pg_storage()
+    with pg_connection() as conn:
         cursor = conn.execute(
-            "UPDATE result_items SET status = ? WHERE result_filename = ? AND item_id = ?",
+            "UPDATE result_items SET status = %s WHERE result_filename = %s AND item_id = %s",
             (status, filename, item_id),
         )
         conn.commit()
@@ -425,8 +425,8 @@ async def load_result_blacklist_keywords(filename: str) -> list[str]:
 
 
 def _load_result_blacklist_keywords_sync(filename: str) -> list[str]:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
+    bootstrap_pg_storage()
+    with pg_connection() as conn:
         return _load_blacklist_keywords_from_conn(conn, filename)
 
 
@@ -435,16 +435,16 @@ async def save_result_blacklist_keywords(filename: str, keywords: list[str]) -> 
 
 
 def _save_result_blacklist_keywords_sync(filename: str, keywords: list[str]) -> list[str]:
-    bootstrap_sqlite_storage()
+    bootstrap_pg_storage()
     normalized_keywords = normalize_blacklist_keywords(keywords)
     now = datetime.now().isoformat()
-    with sqlite_connection() as conn:
+    with pg_connection() as conn:
         conn.execute(
             """
             INSERT INTO result_blacklist_rules (
                 result_filename, blacklist_keywords_json, updated_at
-            ) VALUES (?, ?, ?)
-            ON CONFLICT(result_filename) DO UPDATE SET
+            ) VALUES (%s, %s, %s)
+            ON CONFLICT (result_filename) DO UPDATE SET
                 blacklist_keywords_json = excluded.blacklist_keywords_json,
                 updated_at = excluded.updated_at
             """,
@@ -455,8 +455,8 @@ def _save_result_blacklist_keywords_sync(filename: str, keywords: list[str]) -> 
 
 
 def load_visible_result_item_ids(filename: str) -> set[str]:
-    bootstrap_sqlite_storage()
-    with sqlite_connection() as conn:
+    bootstrap_pg_storage()
+    with pg_connection() as conn:
         visible_records = _load_filtered_records_from_conn(
             conn,
             filename=filename,

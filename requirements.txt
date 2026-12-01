@@ -9,6 +9,7 @@ jinja2
 aiofiles
 python-socks
 apscheduler
+psycopg[binary]
 httpx[socks]
 Pillow
 pyzbar

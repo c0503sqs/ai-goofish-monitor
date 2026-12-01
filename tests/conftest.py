@@ -16,7 +16,7 @@ sys.path.insert(0, str(repo_root))
 
 from src.api import dependencies as deps
 from src.api.routes import tasks
-from src.infrastructure.persistence.sqlite_task_repository import SqliteTaskRepository
+from src.domain.repositories.task_repository import TaskRepository
 from src.services.task_service import TaskService
 from src.services.task_generation_service import TaskGenerationService
 
@@ -99,16 +99,37 @@ class FakeSchedulerService:
         return self.next_run_times.get(task_id)
 
 
+class InMemoryTaskRepository(TaskRepository):
+    def __init__(self):
+        self._tasks = {}
+        self._next_id = 0
+
+    async def find_all(self):
+        return [self._tasks[i] for i in sorted(self._tasks)]
+
+    async def find_by_id(self, task_id):
+        return self._tasks.get(task_id)
+
+    async def save(self, task):
+        if task.id is None:
+            task = task.model_copy(update={"id": self._next_id})
+            self._next_id += 1
+        self._tasks[task.id] = task
+        return task
+
+    async def delete(self, task_id):
+        if task_id in self._tasks:
+            del self._tasks[task_id]
+            return True
+        return False
+
+
 @pytest.fixture()
 def api_context(tmp_path):
     config_file = tmp_path / "config.json"
     config_file.write_text("[]", encoding="utf-8")
-    db_path = tmp_path / "app.sqlite3"
 
-    repository = SqliteTaskRepository(
-        db_path=str(db_path),
-        legacy_config_file=None,
-    )
+    repository = InMemoryTaskRepository()
     task_service = TaskService(repository)
     process_service = FakeProcessService()
     scheduler_service = FakeSchedulerService()
@@ -147,7 +168,6 @@ def api_context(tmp_path):
     return {
         "app": app,
         "config_file": config_file,
-        "db_path": db_path,
         "process_service": process_service,
         "scheduler_service": scheduler_service,
         "task_generation_service": task_generation_service,
