@@ -100,3 +100,17 @@ pytest tests/unit/test_utils.py::test_safe_get  # 运行单个测试函数
 - Docker 部署需通过 Web UI 手动更新登录状态（`state.json`）
 - 遇到滑动验证码时设置 `RUN_HEADLESS=false` 手动处理
 - 生产环境务必修改默认 Web 认证密码
+
+## Agent skills
+
+### Issue tracker
+
+Issues 存放在 GitHub Issues，通过 `gh` CLI 读写。See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+五个规范 triage 角色映射到默认标签名（`needs-triage`/`needs-info`/`ready-for-agent`/`ready-for-human`/`wontfix`）。See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+单上下文（single-context）布局：根目录 `GLOSSARY.md` + `docs/adr/`。See `docs/agents/domain.md`.
